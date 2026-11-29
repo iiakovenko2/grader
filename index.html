@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>1-Hour Exam Grader</title>
+  <style>
+    :root {
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #cbd5e1;
+      --success: #16a34a;
+      --danger: #dc2626;
+    }
+
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
+    .container { max-width: 540px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 16px; text-align: center; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+
+    label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 6px; }
+    .label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .label-row label { margin-bottom: 0; }
+
+    input[type="password"], textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 1rem;
+      margin-bottom: 12px;
+    }
+    textarea { resize: vertical; min-height: 76px; }
+
+    .scan-key-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      background: #eff6ff;
+      color: var(--primary);
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .scan-key-btn.loading { opacity: 0.6; pointer-events: none; }
+
+    .camera-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 14px;
+      background: #e2e8f0;
+      color: var(--text);
+      border: 2px dashed #94a3b8;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    input[type="file"] { display: none; }
+
+    #preview {
+      display: none;
+      width: 100%;
+      max-height: 280px;
+      object-fit: contain;
+      margin-top: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    button.grade-btn {
+      width: 100%;
+      padding: 14px;
+      background: var(--primary);
+      color: white;
+      border: none;
+      border-radius: 10px;
+      font-size: 1.05rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.grade-btn:disabled { background: #94a3b8; cursor: not-allowed; }
+
+    .score-banner {
+      text-align: center;
+      padding: 16px;
+      border-radius: 10px;
+      background: #eff6ff;
+      margin-bottom: 12px;
+    }
+    .score-big { font-size: 2rem; font-weight: 800; color: var(--primary); }
+    .missed-list { padding-left: 20px; margin: 8px 0 0; line-height: 1.5; }
+    .missed-list li { color: var(--danger); margin-bottom: 4px; }
+    .perfect { color: var(--success); font-weight: 600; text-align: center; }
+    .error { color: var(--danger); font-size: 0.9rem; margin-top: 8px; text-align: center; }
+    .hint { font-size: 0.8rem; color: var(--muted); margin-top: -8px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <h1>📝 1-Hour Exam Grader</h1>
+
+  <div class="card">
+    <label for="apiKey">Gemini API Key</label>
+    <input type="password" id="apiKey" placeholder="AIzaSy..." />
+    <div class="hint">Saved automatically in your browser's local storage.</div>
+
+    <div class="label-row">
+      <label for="answerKey">Answer Key</label>
+      <label class="scan-key-btn" id="scanKeyLabel" for="keyPhotoInput">
+        📷 Scan Master Key
+      </label>
+      <input type="file" id="keyPhotoInput" accept="image/*" capture="environment" />
+    </div>
+    <textarea id="answerKey" placeholder="Type manually (1:A, 2:B, 3:C) or tap Scan Master Key above..."></textarea>
+
+    <label>Student Test Photo</label>
+    <label class="camera-btn" for="photoInput">
+      📷 Take Photo or Choose Image
+    </label>
+    <input type="file" id="photoInput" accept="image/*" capture="environment" />
+    <img id="preview" alt="Test preview" />
+  </div>
+
+  <button id="gradeBtn" class="grade-btn">Grade Exam</button>
+  <div id="errorMsg" class="error"></div>
+
+  <div id="resultCard" class="card" style="display: none; margin-top: 16px;">
+    <div class="score-banner">
+      <div class="score-big" id="scoreDisplay">0 / 0 (0%)</div>
+      <div id="studentName" style="color: var(--muted); font-size: 0.9rem; margin-top: 4px;"></div>
+    </div>
+    <label>Missed Questions:</label>
+    <div id="missedContainer"></div>
+  </div>
+</div>
+
+<script>
+  const apiKeyInput = document.getElementById("apiKey");
+  const answerKeyInput = document.getElementById("answerKey");
+  const keyPhotoInput = document.getElementById("keyPhotoInput");
+  const scanKeyLabel = document.getElementById("scanKeyLabel");
+  const photoInput = document.getElementById("photoInput");
+  const preview = document.getElementById("preview");
+  const gradeBtn = document.getElementById("gradeBtn");
+  const errorMsg = document.getElementById("errorMsg");
+  const resultCard = document.getElementById("resultCard");
+
+  let studentPhotoBase64 = null;
+
+  // Restore saved API key and answer key on reload
+  apiKeyInput.value = localStorage.getItem("gemini_api_key") || "";
+  answerKeyInput.value = localStorage.getItem("exam_answer_key") || "";
+
+  apiKeyInput.addEventListener("input", () => localStorage.setItem("gemini_api_key", apiKeyInput.value.trim()));
+  answerKeyInput.addEventListener("input", () => localStorage.setItem("exam_answer_key", answerKeyInput.value));
+
+  // Shared helper to compress any mobile camera photo to max 1600px JPEG
+  function compressImageToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Failed to read image file."));
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid image format."));
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const MAX_DIM = 1600;
+          let { width, height } = img;
+
+          if (width > MAX_DIM || height > MAX_DIM) {
+            if (width > height) {
+              height = Math.round((height * MAX_DIM) / width);
+              width = MAX_DIM;
+            } else {
+              width = Math.round((width * MAX_DIM) / height);
+              height = MAX_DIM;
+            }
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+          resolve({
+            dataUrl,
+            base64: dataUrl.split(",")[1]
+          });
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Shared helper to call Gemini 2.5 Flash with Structured JSON Output
+  async function callGeminiVision(apiKey, base64Image, prompt, responseSchema) {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inlineData: { mimeType: "image/jpeg", data: base64Image } }
+              ]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.0,
+            responseMimeType: "application/json",
+            responseSchema
+          }
+        })
+      }
+    );
+
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error?.message || "API request failed");
+    }
+    return JSON.parse(data.candidates[0].content.parts[0].text);
+  }
+
+  // 1. Scan Master Answer Key Handler
+  keyPhotoInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    errorMsg.textContent = "";
+    const apiKey = apiKeyInput.value.trim();
+    if (!apiKey) {
+      errorMsg.textContent = "Please enter your Gemini API key before scanning the master key.";
+      keyPhotoInput.value = "";
+      return;
+    }
+
+    scanKeyLabel.textContent = "⏳ Reading Key...";
+    scanKeyLabel.classList.add("loading");
+
+    try {
+      const { base64 } = await compressImageToBase64(file);
+      const prompt = `
+        This image is a teacher's completed master answer key for a multiple-choice test.
+        Extract every question number and its marked correct option (circled, bubbled, highlighted, or written letter).
+        Return them in numerical order.
+      `;
+      const schema = {
+        type: "OBJECT",
+        properties: {
+          answers: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                question: { type: "INTEGER" },
+                correct_option: { type: "STRING" }
+              },
+              required: ["question", "correct_option"]
+            }
+          }
+        },
+        required: ["answers"]
+      };
+
+      const result = await callGeminiVision(apiKey, base64, prompt, schema);
+      const formattedKey = result.answers
+        .sort((a, b) => a.question - b.question)
+        .map((item) => `${item.question}:${item.correct_option.toUpperCase()}`)
+        .join(", ");
+
+      answerKeyInput.value = formattedKey;
+      localStorage.setItem("exam_answer_key", formattedKey);
+    } catch (err) {
+      errorMsg.textContent = `Key Scan Error: ${err.message}`;
+    } finally {
+      scanKeyLabel.textContent = "📷 Scan Master Key";
+      scanKeyLabel.classList.remove("loading");
+      keyPhotoInput.value = ""; // Reset so you can re-scan if needed
+    }
+  });
+
+  // 2. Capture Student Test Photo Handler
+  photoInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    try {
+      const { dataUrl, base64 } = await compressImageToBase64(file);
+      preview.src = dataUrl;
+      preview.style.display = "block";
+      studentPhotoBase64 = base64;
+    } catch (err) {
+      errorMsg.textContent = err.message;
+    }
+  });
+
+  // 3. Grade Student Test Handler
+  gradeBtn.addEventListener("click", async () => {
+    errorMsg.textContent = "";
+    resultCard.style.display = "none";
+
+    const apiKey = apiKeyInput.value.trim();
+    const answerKey = answerKeyInput.value.trim();
+
+    if (!apiKey) return (errorMsg.textContent = "Please enter your Gemini API key.");
+    if (!answerKey) return (errorMsg.textContent = "Please enter or scan the answer key.");
+    if (!studentPhotoBase64) return (errorMsg.textContent = "Please take or select a photo of the test.");
+
+    gradeBtn.disabled = true;
+    gradeBtn.textContent = "Grading...";
+
+    const prompt = `
+      Compare the student's marked answers in this image against this Answer Key:
+      ${answerKey}
+
+      Instructions:
+      1. Identify which option (A, B, C, D, E, etc.) the student circled, filled, or wrote for each question.
+      2. Compare each student answer to the provided Answer Key.
+      3. Calculate the total correct score, total number of questions, and percentage.
+      4. List every missed or blank question in the format: "Q3: Student chose B, Key is C".
+      5. If a student name is visible at the top of the page, extract it; otherwise return "Unknown Student".
+    `;
+
+    const schema = {
+      type: "OBJECT",
+      properties: {
+        student_name: { type: "STRING" },
+        score: { type: "INTEGER" },
+        total: { type: "INTEGER" },
+        percentage: { type: "NUMBER" },
+        missed_questions: {
+          type: "ARRAY",
+          items: { type: "STRING" }
+        }
+      },
+      required: ["student_name", "score", "total", "percentage", "missed_questions"]
+    };
+
+    try {
+      const result = await callGeminiVision(apiKey, studentPhotoBase64, prompt, schema);
+
+      document.getElementById("scoreDisplay").textContent =
+        `${result.score} / ${result.total} (${Math.round(result.percentage)}%)`;
+      document.getElementById("studentName").textContent =
+        result.student_name !== "Unknown Student" ? `Student: ${result.student_name}` : "";
+
+      const missedContainer = document.getElementById("missedContainer");
+      if (result.missed_questions.length === 0) {
+        missedContainer.innerHTML = `<p class="perfect">🎉 None — 100%!</p>`;
+      } else {
+        const items = result.missed_questions.map((q) => `<li>${q}</li>`).join("");
+        missedContainer.innerHTML = `<ul class="missed-list">${items}</ul>`;
+      }
+
+      resultCard.style.display = "block";
+    } catch (err) {
+      errorMsg.textContent = `Error: ${err.message}`;
+    } finally {
+      gradeBtn.disabled = false;
+      gradeBtn.textContent = "Grade Exam";
+    }
+  });
+</script>
+
+</body>
+</html>
